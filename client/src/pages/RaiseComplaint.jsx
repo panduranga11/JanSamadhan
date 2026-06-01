@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { createComplaint, getCategories, analyzeComplaint } from '../services/complaintService';
 import {
   Loader2, Upload, MapPin, AlertCircle, CheckCircle,
-  Sparkles, ChevronDown, X
+  Sparkles, ChevronDown, X, LocateFixed
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import AIAnalysisPanel from '../components/AIAnalysisPanel';
@@ -26,11 +26,17 @@ const RaiseComplaint = () => {
     const [aiApplied, setAiApplied]   = useState(false);
     const aiPanelRef                  = useRef(null);
 
+    // Geolocation state
+    const [geoLoading, setGeoLoading] = useState(false);
+    const [geoError, setGeoError]     = useState('');
+
     const [formData, setFormData] = useState({
         title:       '',
         category_id: '',
         description: '',
         location:    '',
+        latitude:    null,
+        longitude:   null,
     });
 
     // Load categories from API on mount
@@ -57,6 +63,58 @@ const RaiseComplaint = () => {
             setImageFile(file);
             setImagePreview(URL.createObjectURL(file));
         }
+    };
+
+    // ── Geolocation ──────────────────────────────────────────
+    const handleUseMyLocation = () => {
+        if (!navigator.geolocation) {
+            setGeoError('Geolocation is not supported by your browser.');
+            return;
+        }
+        setGeoLoading(true);
+        setGeoError('');
+        navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+                const { latitude, longitude } = pos.coords;
+                try {
+                    // Reverse geocode using OpenStreetMap Nominatim (free, no key)
+                    const res  = await fetch(
+                        `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`,
+                        { headers: { 'Accept-Language': 'en' } }
+                    );
+                    const data = await res.json();
+                    const addr = data.display_name ||
+                        [data.address?.road, data.address?.suburb, data.address?.city, data.address?.state]
+                            .filter(Boolean).join(', ');
+                    setFormData(prev => ({
+                        ...prev,
+                        location:  addr,
+                        latitude,
+                        longitude,
+                    }));
+                } catch {
+                    // Fallback: just use coordinates as location string
+                    setFormData(prev => ({
+                        ...prev,
+                        location:  `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+                        latitude,
+                        longitude,
+                    }));
+                } finally {
+                    setGeoLoading(false);
+                }
+            },
+            (err) => {
+                setGeoLoading(false);
+                const msgs = {
+                    1: 'Location access denied. Please allow location permission in your browser.',
+                    2: 'Location unavailable. Try entering it manually.',
+                    3: 'Location request timed out. Try again.',
+                };
+                setGeoError(msgs[err.code] || 'Could not get location.');
+            },
+            { timeout: 10000, maximumAge: 60000 }
+        );
     };
 
     const handleRemoveImage = () => {
@@ -115,6 +173,8 @@ const RaiseComplaint = () => {
             form.append('category_id', formData.category_id);
             form.append('description', formData.description);
             form.append('location',    formData.location);
+            if (formData.latitude)  form.append('latitude',  formData.latitude);
+            if (formData.longitude) form.append('longitude', formData.longitude);
             if (aiResult)   form.append('ai_analysis', JSON.stringify(aiResult));
             if (aiResult?.priority) form.append('ai_priority', aiResult.priority);
             if (imageFile)  form.append('image', imageFile);
@@ -338,30 +398,82 @@ const RaiseComplaint = () => {
                         </div>
 
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                                Location
-                                {aiApplied && aiResult?.location && (
-                                    <span className="ml-2 text-xs font-normal text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-0.5">
-                                        <Sparkles className="w-3 h-3" /> AI suggested
-                                    </span>
-                                )}
-                            </label>
+                            <div className="flex items-center justify-between mb-1">
+                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                                    Location
+                                    {aiApplied && aiResult?.location && (
+                                        <span className="ml-2 text-xs font-normal text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-0.5">
+                                            <Sparkles className="w-3 h-3" /> AI suggested
+                                        </span>
+                                    )}
+                                    {formData.latitude && (
+                                        <span className="ml-2 text-xs font-normal text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5">
+                                            <LocateFixed className="w-3 h-3" /> GPS
+                                        </span>
+                                    )}
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={handleUseMyLocation}
+                                    disabled={geoLoading}
+                                    className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md
+                                               bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400
+                                               border border-emerald-200 dark:border-emerald-700
+                                               hover:bg-emerald-100 dark:hover:bg-emerald-900/40
+                                               disabled:opacity-60 disabled:cursor-not-allowed transition-all active:scale-95"
+                                >
+                                    {geoLoading
+                                        ? <><Loader2 className="w-3 h-3 animate-spin" /> Locating…</>
+                                        : <><LocateFixed className="w-3 h-3" /> Use My Location</>
+                                    }
+                                </button>
+                            </div>
                             <div className="relative">
                                 <input
                                     type="text"
                                     name="location"
                                     value={formData.location}
-                                    onChange={handleChange}
+                                    onChange={(e) => {
+                                        handleChange(e);
+                                        // Clear GPS coords if user manually edits
+                                        setFormData(prev => ({ ...prev, latitude: null, longitude: null }));
+                                    }}
                                     required
                                     placeholder="Enter address or landmark"
                                     className={`w-full rounded-lg border bg-white dark:bg-gray-800 pl-10 pr-4 py-2 text-text-light dark:text-text-dark focus:ring-2 focus:ring-brand-primary outline-none transition-all ${
-                                        aiApplied && aiResult?.location
+                                        formData.latitude
+                                            ? 'border-emerald-400 dark:border-emerald-600 ring-1 ring-emerald-200 dark:ring-emerald-800'
+                                            : aiApplied && aiResult?.location
                                             ? 'border-indigo-400 dark:border-indigo-600 ring-1 ring-indigo-200 dark:ring-indigo-800'
                                             : 'border-gray-300 dark:border-gray-600'
                                     }`}
                                 />
                                 <MapPin className="absolute left-3 top-2.5 w-5 h-5 text-gray-400" />
                             </div>
+                            {/* Geo error */}
+                            <AnimatePresence>
+                                {geoError && (
+                                    <motion.p
+                                        initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                                        className="mt-1 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                                    >
+                                        <AlertCircle className="w-3 h-3 flex-shrink-0" />
+                                        {geoError}
+                                    </motion.p>
+                                )}
+                            </AnimatePresence>
+                            {/* GPS coords pill */}
+                            <AnimatePresence>
+                                {formData.latitude && (
+                                    <motion.p
+                                        initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                                        className="mt-1 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1"
+                                    >
+                                        <LocateFixed className="w-3 h-3" />
+                                        GPS: {formData.latitude.toFixed(5)}, {formData.longitude.toFixed(5)}
+                                    </motion.p>
+                                )}
+                            </AnimatePresence>
                         </div>
                     </div>
 
