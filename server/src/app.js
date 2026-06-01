@@ -17,6 +17,7 @@ const superAdminRoutes   = require('./routes/superAdminRoutes');
 const categoryRoutes     = require('./routes/categoryRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const chatRoutes         = require('./routes/chatRoutes');
+const aiRoutes           = require('./routes/aiRoutes');
 
 const errorHandler   = require('./middleware/errorHandler');
 const { generalLimiter, loginLimiter, registerLimiter } = require('./middleware/rateLimiter');
@@ -70,6 +71,7 @@ app.use('/api/superadmin',    superAdminRoutes);
 app.use('/api/categories',    categoryRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/chat',          chatRoutes);
+app.use('/api/ai',            aiRoutes);
 
 // ── 404 Handler ───────────────────────────────────────────
 app.use((req, res) => {
