@@ -3,6 +3,10 @@ import { api } from './api';
 // ── Categories ───────────────────────────────────────────
 export const getCategories = () => api.get('/categories');
 
+// ── AI Analysis ───────────────────────────────────────────
+export const analyzeComplaint = (description) =>
+  api.post('/ai/analyze-complaint', { description });
+
 // ── User Complaints ───────────────────────────────────────
 export const getComplaints = (params = {}) => {
   const q = new URLSearchParams(params).toString();

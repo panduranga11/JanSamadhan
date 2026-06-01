@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS complaints (
   user_id         VARCHAR(36)  NOT NULL,
   assigned_admin  VARCHAR(36),
   rejection_note  TEXT,
+  ai_analysis     JSON,
+  ai_priority     ENUM('Low','Medium','High','Critical'),
   created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id)        REFERENCES users(id) ON DELETE CASCADE,

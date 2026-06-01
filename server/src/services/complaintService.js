@@ -23,11 +23,13 @@ const uploadToCloudinary = (buffer) =>
 // ── Joi validation ────────────────────────────────────────
 const complaintSchema = Joi.object({
   title:       Joi.string().max(200).required(),
-  description: Joi.string().max(2000).required(),
+  description: Joi.string().min(30).max(2000).required(),
   category_id: Joi.number().integer().positive().required(),
   location:    Joi.string().max(500).required(),
   latitude:    Joi.number().optional().allow('', null),
   longitude:   Joi.number().optional().allow('', null),
+  ai_analysis: Joi.object().optional().allow(null),
+  ai_priority: Joi.string().valid('Low','Medium','High','Critical').optional().allow('', null),
 });
 
 // ── Service Functions ─────────────────────────────────────
@@ -39,7 +41,7 @@ const createComplaint = async ({ userId, body, file }) => {
   const { error } = complaintSchema.validate(body);
   if (error) throw { status: 400, message: error.details[0].message };
 
-  const { title, description, category_id, location, latitude, longitude } = body;
+  const { title, description, category_id, location, latitude, longitude, ai_analysis, ai_priority } = body;
 
   // Validate category exists
   const [cats] = await pool.query('SELECT id, department_id FROM categories WHERE id = ? AND is_active = 1', [category_id]);
@@ -48,10 +50,14 @@ const createComplaint = async ({ userId, body, file }) => {
   const department_id = cats[0].department_id || null;
   const id = uuidv4();
 
+  // Serialize ai_analysis for storage
+  const aiJson     = ai_analysis ? JSON.stringify(ai_analysis) : null;
+  const aiPriority = ai_priority || null;
+
   await pool.query(
-    `INSERT INTO complaints (id, title, description, category_id, department_id, location, latitude, longitude, user_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, title, description, category_id, department_id, location, latitude || null, longitude || null, userId]
+    `INSERT INTO complaints (id, title, description, category_id, department_id, location, latitude, longitude, user_id, ai_analysis, ai_priority)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, title, description, category_id, department_id, location, latitude || null, longitude || null, userId, aiJson, aiPriority]
   );
 
   // Upload image if provided
