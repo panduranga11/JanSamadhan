@@ -191,9 +191,14 @@ const ChatWidget = ({ title, compact = false }) => {
             return (
               <div key={msg.id} className={`flex gap-3 ${me ? 'flex-row-reverse' : ''}`}>
                 {/* Avatar */}
-                {msg.avatarUrl ? (
+                {msg.avatarUrl && msg.avatarUrl !== 'null' ? (
                   <img src={msg.avatarUrl} alt={msg.sender}
-                    className="w-8 h-8 rounded-full object-cover shrink-0 shadow-sm" />
+                    className="w-8 h-8 rounded-full object-cover shrink-0 shadow-sm" 
+                    onError={(e) => { 
+                      e.target.onerror = null; 
+                      e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(msg.sender)}&background=random&color=fff`; 
+                    }}
+                  />
                 ) : (
                   <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 shadow-sm ${me ? 'bg-brand-primary text-white' : colorFor(msg.userId || msg.sender)}`}>
                     {initialsFor(msg.sender)}
