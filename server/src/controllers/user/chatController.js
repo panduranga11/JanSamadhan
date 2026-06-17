@@ -26,6 +26,7 @@ const sendMessage = async (req, res, next) => {
   try {
     const { message } = req.body;
     if (!message || !message.trim()) return sendError(res, 'Message cannot be empty.', 400);
+    if (message.trim().length > 500) return sendError(res, 'Message is too long. Max 500 characters.', 400);
     const saved = await chatService.saveMessage({ userId: req.user.id, message: message.trim() });
     return sendSuccess(res, saved, 'Message sent.', 201);
   } catch (err) {

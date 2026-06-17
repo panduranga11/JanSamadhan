@@ -25,6 +25,9 @@ module.exports = (io) => {
     // ── sendMessage ──────────────────────────────────────
     socket.on('sendMessage', async ({ text }) => {
       if (!text || !text.trim()) return;
+      if (text.trim().length > 500) {
+        return socket.emit('error', { message: 'Message is too long. Max 500 characters.' });
+      }
 
       try {
         const saved = await chatService.saveMessage({

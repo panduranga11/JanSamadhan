@@ -248,22 +248,29 @@ const ChatWidget = ({ title, compact = false }) => {
       <div className="p-4 bg-white dark:bg-gray-900 border-t border-gray-100 dark:border-gray-800">
         {user ? (
           connected ? (
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => { setInput(e.target.value); handleTyping(); }}
-                onKeyDown={handleKeyDown}
-                placeholder={t('chat.placeholder')}
-                className="flex-1 bg-gray-100 dark:bg-gray-800 border-transparent focus:bg-white dark:focus:bg-gray-700 focus:border-brand-primary/30 focus:ring-4 focus:ring-brand-primary/10 rounded-full px-5 py-3 outline-none transition-all text-sm text-gray-900 dark:text-white"
-              />
-              <button
-                onClick={handleSend}
-                disabled={!input.trim()}
-                className="bg-brand-primary hover:bg-brand-primaryDark disabled:opacity-50 disabled:cursor-not-allowed text-white p-3 rounded-full transition-transform active:scale-95 shadow-md shadow-brand-primary/20"
-              >
-                <Send size={18} />
-              </button>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => { setInput(e.target.value); handleTyping(); }}
+                  onKeyDown={handleKeyDown}
+                  placeholder={t('chat.placeholder')}
+                  className={`flex-1 bg-gray-100 dark:bg-gray-800 border focus:ring-4 rounded-full px-5 py-3 outline-none transition-all text-sm text-gray-900 dark:text-white ${input.length > 500 ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20' : 'border-transparent focus:bg-white dark:focus:bg-gray-700 focus:border-brand-primary/30 focus:ring-brand-primary/10'}`}
+                />
+                <button
+                  onClick={handleSend}
+                  disabled={!input.trim() || input.length > 500}
+                  className="bg-brand-primary hover:bg-brand-primaryDark disabled:opacity-50 disabled:cursor-not-allowed text-white p-3 rounded-full transition-transform active:scale-95 shadow-md shadow-brand-primary/20"
+                >
+                  <Send size={18} />
+                </button>
+              </div>
+              <div className="flex justify-end px-3">
+                <span className={`text-[11px] font-medium transition-colors ${input.length > 500 ? 'text-red-500' : 'text-gray-400'}`}>
+                  {input.length} / 500 {input.length > 500 && '— Message is too long'}
+                </span>
+              </div>
             </div>
           ) : (
             <div className="text-center text-xs text-gray-400 py-2">
