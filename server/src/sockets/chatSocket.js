@@ -23,23 +23,30 @@ module.exports = (io) => {
     broadcastOnlineCount();
 
     // ── sendMessage ──────────────────────────────────────
-    socket.on('sendMessage', async ({ text }) => {
+    socket.on('sendMessage', async ({ text, replyToId = null }) => {
       if (!text || !text.trim()) return;
+      if (text.trim().length > 500) {
+        return socket.emit('error', { message: 'Message is too long. Max 500 characters.' });
+      }
 
       try {
         const saved = await chatService.saveMessage({
-          userId:  user.id,
-          message: text.trim(),
+          userId:    user.id,
+          message:   text.trim(),
+          replyToId: replyToId || null,
         });
 
         io.to('public_chat').emit('receiveMessage', {
-          id:        saved.id,
-          text:      saved.message,
-          sender:    saved.sender,
-          role:      saved.role,
-          time:      saved.created_at,
-          userId:    saved.user_id,
-          avatarUrl: saved.avatar_url,
+          id:           saved.id,
+          text:         saved.message,
+          sender:       saved.sender,
+          role:         saved.role,
+          time:         saved.created_at,
+          userId:       saved.user_id,
+          avatarUrl:    saved.avatar_url,
+          replyToId:    saved.reply_to_id,
+          replyText:    saved.reply_text,
+          replySender:  saved.reply_sender,
         });
       } catch (err) {
         socket.emit('error', { message: 'Failed to send message.' });

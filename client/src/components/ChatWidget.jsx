@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Send, Shield, Loader2, MessageCircle, WifiOff } from 'lucide-react';
+import { Send, Shield, Loader2, MessageCircle, WifiOff, Reply, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import { getSocket, connectSocket } from '../services/socketService';
 import { useTranslation } from 'react-i18next';
+
+const MAX_LENGTH = 500;
 
 // Avatar color palette (stable per user id)
 const AVATAR_COLORS = [
@@ -22,15 +24,17 @@ const ChatWidget = ({ title, compact = false }) => {
   const { t } = useTranslation();
   const chatTitle = title || t('chat.title');
   const scrollRef = useRef(null);
+  const inputRef  = useRef(null);
   const typingTimer = useRef(null);
   const socketRef = useRef(null);
 
-  const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [connected, setConnected] = useState(false);
+  const [messages, setMessages]     = useState([]);
+  const [input, setInput]           = useState('');
+  const [loading, setLoading]       = useState(true);
+  const [connected, setConnected]   = useState(false);
   const [typingUsers, setTypingUsers] = useState([]);
   const [onlineCount, setOnlineCount] = useState(0);
+  const [replyTo, setReplyTo]       = useState(null); // { id, text, sender }
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {
@@ -38,6 +42,11 @@ const ChatWidget = ({ title, compact = false }) => {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, typingUsers]);
+
+  // Focus input after choosing a reply
+  useEffect(() => {
+    if (replyTo) inputRef.current?.focus();
+  }, [replyTo]);
 
   // Load historical messages from REST API
   useEffect(() => {
@@ -58,16 +67,14 @@ const ChatWidget = ({ title, compact = false }) => {
     if (!socket) return;
     socketRef.current = socket;
 
-    const onConnect = () => setConnected(true);
+    const onConnect    = () => setConnected(true);
     const onDisconnect = () => setConnected(false);
 
     const onReceiveMessage = (msg) => {
       setMessages((prev) => {
-        // Avoid duplicates (optimistic update)
         if (prev.some((m) => m.id === msg.id)) return prev;
         return [...prev, normalizeMsg(msg)];
       });
-      // Remove typing user when they send
       setTypingUsers((prev) => prev.filter((u) => u !== msg.sender));
     };
 
@@ -102,34 +109,40 @@ const ChatWidget = ({ title, compact = false }) => {
   }, [user]);
 
   const normalizeMsg = (msg) => ({
-    id: msg.id,
-    text: msg.text || msg.message,
-    sender: msg.sender || msg.full_name || 'Unknown',
-    role: msg.role || 'user',
-    time: msg.time || msg.created_at,
-    userId: msg.user_id || msg.userId,
-    avatarUrl: msg.avatar_url || msg.avatarUrl,
+    id:          msg.id,
+    text:        msg.text || msg.message,
+    sender:      msg.sender || msg.full_name || 'Unknown',
+    role:        msg.role || 'user',
+    time:        msg.time || msg.created_at,
+    userId:      msg.user_id || msg.userId,
+    avatarUrl:   msg.avatar_url || msg.avatarUrl,
+    replyToId:   msg.reply_to_id  || msg.replyToId  || null,
+    replyText:   msg.reply_text   || msg.replyText   || null,
+    replySender: msg.reply_sender || msg.replySender || null,
   });
 
   const handleSend = useCallback(() => {
-    if (!input.trim() || !user) return;
+    if (!input.trim() || !user || input.length > MAX_LENGTH) return;
 
     const socket = getSocket();
     if (!socket?.connected) return;
 
     const text = input.trim();
     setInput('');
+    setReplyTo(null);
 
-    // No optimistic update — backend broadcasts receiveMessage back to ALL
-    // including sender, so the message appears via socket with correct side alignment
-    socket.emit('sendMessage', { text });
-  }, [input, user]);
+    socket.emit('sendMessage', {
+      text,
+      replyToId: replyTo?.id ?? null,
+    });
+  }, [input, user, replyTo]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
+    if (e.key === 'Escape') setReplyTo(null);
   };
 
   const handleTyping = () => {
@@ -148,6 +161,8 @@ const ChatWidget = ({ title, compact = false }) => {
 
   const isMe = (msg) =>
     msg.isMe || (user && (msg.userId === user.id || msg.userId === String(user.id)));
+
+  const overLimit = input.length > MAX_LENGTH;
 
   return (
     <div className={`flex flex-col bg-white dark:bg-gray-900 rounded-2xl shadow-xl border border-gray-100 dark:border-gray-800 overflow-hidden ${compact ? 'h-[500px]' : 'h-[calc(100vh-8rem)]'}`}>
@@ -189,36 +204,72 @@ const ChatWidget = ({ title, compact = false }) => {
           messages.map((msg) => {
             const me = isMe(msg);
             return (
-              <div key={msg.id} className={`flex gap-3 ${me ? 'flex-row-reverse' : ''}`}>
+              <div
+                key={msg.id}
+                className={`group flex gap-3 ${me ? 'flex-row-reverse' : ''}`}
+              >
                 {/* Avatar */}
-                {msg.avatarUrl ? (
+                {msg.avatarUrl && msg.avatarUrl !== 'null' ? (
                   <img src={msg.avatarUrl} alt={msg.sender}
-                    className="w-8 h-8 rounded-full object-cover shrink-0 shadow-sm" />
+                    className="w-8 h-8 rounded-full object-cover shrink-0 shadow-sm self-end"
+                    onError={(e) => {
+                      e.target.onerror = null;
+                      e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(msg.sender)}&background=random&color=fff`;
+                    }}
+                  />
                 ) : (
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 shadow-sm ${me ? 'bg-brand-primary text-white' : colorFor(msg.userId || msg.sender)}`}>
+                  <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 shadow-sm self-end ${me ? 'bg-brand-primary text-white' : colorFor(msg.userId || msg.sender)}`}>
                     {initialsFor(msg.sender)}
                   </div>
                 )}
 
-                {/* Bubble */}
-                <div className={`flex flex-col ${me ? 'items-end' : 'items-start'} max-w-[80%]`}>
-                  <div className="flex items-baseline gap-1.5 mb-1">
-                    <span className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                      {me ? 'You' : msg.sender}
-                      {(msg.role === 'admin' || msg.role === 'super_admin') && (
-                        <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800">
-                          <Shield size={9} className="mr-0.5" /> Official
-                        </span>
+                {/* Bubble + reply button */}
+                <div className={`flex items-end gap-1.5 max-w-[80%] ${me ? 'flex-row-reverse' : ''}`}>
+
+                  {/* Reply button — appears on hover */}
+                  {user && (
+                    <button
+                      onClick={() => setReplyTo({ id: msg.id, text: msg.text, sender: msg.sender })}
+                      title="Reply"
+                      className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0 p-1.5 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 hover:text-brand-primary"
+                    >
+                      <Reply size={14} />
+                    </button>
+                  )}
+
+                  <div className={`flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+                    <div className="flex items-baseline gap-1.5 mb-1">
+                      <span className="text-xs font-bold text-gray-700 dark:text-gray-300">
+                        {me ? 'You' : msg.sender}
+                        {(msg.role === 'admin' || msg.role === 'super_admin') && (
+                          <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800">
+                            <Shield size={9} className="mr-0.5" /> Official
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[10px] text-gray-400">{formatTime(msg.time)}</span>
+                    </div>
+
+                    <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm ${
+                      me
+                        ? 'bg-brand-primary text-white rounded-tr-none'
+                        : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border border-gray-100 dark:border-gray-700 rounded-tl-none'
+                    }`}>
+                      {/* Quoted reply preview */}
+                      {msg.replyToId && msg.replyText && (
+                        <div className={`mb-2 px-3 py-1.5 rounded-lg text-xs border-l-4 ${
+                          me
+                            ? 'bg-white/20 border-white/60 text-white/90'
+                            : 'bg-gray-50 dark:bg-gray-900/50 border-brand-primary text-gray-500 dark:text-gray-400'
+                        }`}>
+                          <p className={`font-bold mb-0.5 ${me ? 'text-white' : 'text-brand-primary'}`}>
+                            {msg.replySender || 'Unknown'}
+                          </p>
+                          <p className="truncate">{msg.replyText}</p>
+                        </div>
                       )}
-                    </span>
-                    <span className="text-[10px] text-gray-400">{formatTime(msg.time)}</span>
-                  </div>
-                  <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm ${
-                    me
-                      ? 'bg-brand-primary text-white rounded-tr-none'
-                      : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border border-gray-100 dark:border-gray-700 rounded-tl-none'
-                  }`}>
-                    {msg.text}
+                      {msg.text}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -248,22 +299,51 @@ const ChatWidget = ({ title, compact = false }) => {
       <div className="p-4 bg-white dark:bg-gray-900 border-t border-gray-100 dark:border-gray-800">
         {user ? (
           connected ? (
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => { setInput(e.target.value); handleTyping(); }}
-                onKeyDown={handleKeyDown}
-                placeholder={t('chat.placeholder')}
-                className="flex-1 bg-gray-100 dark:bg-gray-800 border-transparent focus:bg-white dark:focus:bg-gray-700 focus:border-brand-primary/30 focus:ring-4 focus:ring-brand-primary/10 rounded-full px-5 py-3 outline-none transition-all text-sm text-gray-900 dark:text-white"
-              />
-              <button
-                onClick={handleSend}
-                disabled={!input.trim()}
-                className="bg-brand-primary hover:bg-brand-primaryDark disabled:opacity-50 disabled:cursor-not-allowed text-white p-3 rounded-full transition-transform active:scale-95 shadow-md shadow-brand-primary/20"
-              >
-                <Send size={18} />
-              </button>
+            <div className="flex flex-col gap-1.5">
+
+              {/* Reply Preview Bar */}
+              {replyTo && (
+                <div className="flex items-center justify-between gap-2 bg-gray-100 dark:bg-gray-800 rounded-xl px-4 py-2 border-l-4 border-brand-primary animate-in slide-in-from-bottom-2 duration-150">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[11px] font-bold text-brand-primary truncate">Replying to {replyTo.sender}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{replyTo.text}</p>
+                  </div>
+                  <button
+                    onClick={() => setReplyTo(null)}
+                    className="shrink-0 p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 hover:text-gray-600"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={input}
+                  onChange={(e) => { setInput(e.target.value); handleTyping(); }}
+                  onKeyDown={handleKeyDown}
+                  placeholder={replyTo ? `Reply to ${replyTo.sender}…` : t('chat.placeholder')}
+                  className={`flex-1 bg-gray-100 dark:bg-gray-800 border focus:ring-4 rounded-full px-5 py-3 outline-none transition-all text-sm text-gray-900 dark:text-white ${
+                    overLimit
+                      ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20'
+                      : 'border-transparent focus:bg-white dark:focus:bg-gray-700 focus:border-brand-primary/30 focus:ring-brand-primary/10'
+                  }`}
+                />
+                <button
+                  onClick={handleSend}
+                  disabled={!input.trim() || overLimit}
+                  className="bg-brand-primary hover:bg-brand-primaryDark disabled:opacity-50 disabled:cursor-not-allowed text-white p-3 rounded-full transition-transform active:scale-95 shadow-md shadow-brand-primary/20"
+                >
+                  <Send size={18} />
+                </button>
+              </div>
+              <div className="flex justify-end px-3">
+                <span className={`text-[11px] font-medium transition-colors ${overLimit ? 'text-red-500' : 'text-gray-400'}`}>
+                  {input.length} / {MAX_LENGTH} {overLimit && '— Message is too long'}
+                </span>
+              </div>
             </div>
           ) : (
             <div className="text-center text-xs text-gray-400 py-2">
