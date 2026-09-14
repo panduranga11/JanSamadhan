@@ -33,55 +33,98 @@
 
 ## Architecture
 
+### System & Traffic Flow
+
 ```
-┌──────────────────────────────────────────────────────────────┐
-│                     Browser / Client                         │
-│           React 19 · Vite 7 · TailwindCSS 4                 │
-│       Socket.IO-client · i18next (en/hi) · Framer Motion    │
-└────────────┬──────────────────────────┬──────────────────────┘
-             │  REST  /api/*            │  WebSocket  /socket.io
-             ▼                          ▼
-┌──────────────────────────────────────────────────────────────┐
-│             Nginx (Reverse Proxy)  :80                       │
-│   location /api/    → proxy_pass http://server:5000          │
-│   location /socket.io/ → proxy_pass + WS upgrade headers    │
-└────────────┬──────────────────────────┬──────────────────────┘
-             │                          │
-             ▼                          ▼
-┌──────────────────────────────────────────────────────────────┐
-│         Express + Socket.IO  (Node 20 · :5000)               │
-│                                                              │
-│  ┌──────────┐  ┌──────────────┐  ┌─────────────────────┐   │
-│  │   Auth   │  │   Routes     │  │   Socket Handlers   │   │
-│  │ JWT/OAuth│  │  8 routers   │  │  chatSocket         │   │
-│  │  Google  │  │              │  │  notificationSocket │   │
-│  └──────────┘  └──────────────┘  └─────────────────────┘   │
-│                                                              │
-│  ┌──────────────────────────────────────────────────────┐   │
-│  │               Middleware Stack                        │   │
-│  │  helmet · cors · rate-limit · verifyToken · roles    │   │
-│  └──────────────────────────────────────────────────────┘   │
-└───────────────────────────┬──────────────────────────────────┘
-                            │  mysql2 connection pool (×10)
-                            ▼
-┌──────────────────────────────────────────────────────────────┐
-│               MySQL 8.0  (InnoDB · utf8mb4)                  │
-│  11 tables · 7 indexes · UUID primary keys on core tables    │
-└──────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────┐
+│                        User / Web Browser                              │
+│  1. Downloads React SPA bundle (index.html, JS, CSS)                   │
+│  2. Executes React 19 app (TailwindCSS, i18next, Socket.IO client)     │
+│  3. Dispatches REST /api/* requests & WebSocket /socket.io connections │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+                                    │ HTTPS :443 / HTTP :80
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│              Production Host (AWS EC2 - Ubuntu 22.04)                  │
+│                                                                        │
+│   Host Nginx (Edge / SSL Termination)                                  │
+│   • Port 443 (HTTPS) → SSL Decryption via Certbot (Let's Encrypt)      │
+│   • Port 80  (HTTP)  → 301 Redirect to HTTPS                           │
+│   • Reverse-proxies decrypted traffic to Docker localhost:80          │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+                                    │ HTTP :80
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│             Docker Bridge Network (jansamadhan-net)                    │
+│                                                                        │
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │  jansamadhan-client-v2 (nginx:alpine · Container Port :80)       │  │
+│  │                                                                  │  │
+│  │  • Serves static React 19 SPA from /usr/share/nginx/html         │  │
+│  │  • location /api/       → proxy_pass http://server:5000          │  │
+│  │  • location /socket.io/ → proxy_pass http://server:5000 (WS)    │  │
+│  └──────────────────────────────────┬───────────────────────────────┘  │
+│                                     │
+│                                     │ Internal Bridge :5000
+│                                     ▼
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │  jansamadhan-server-v2 (Node 20 · Express 4.18 + Socket.IO 4.7)  │  │
+│  │                                                                  │  │
+│  │  ┌──────────┐  ┌──────────────┐  ┌────────────────────────────┐  │  │
+│  │  │   Auth   │  │   Routes     │  │      Socket Handlers       │  │  │
+│  │  │ JWT/OAuth│  │  8 routers   │  │  chatSocket · notifSocket  │  │  │
+│  │  │  Google  │  │              │  │  (Complaint / Broadcast)   │  │  │
+│  │  └──────────┘  └──────────────┘  └────────────────────────────┘  │  │
+│  │  ┌────────────────────────────────────────────────────────────┐  │  │
+│  │  │                     Middleware Stack                       │  │  │
+│  │  │    helmet · cors · rate-limit · verifyToken · roles        │  │  │
+│  │  └────────────────────────────────────────────────────────────┘  │  │
+│  └──────────────────────────────────┬───────────────────────────────┘  │
+└─────────────────────────────────────┼──────────────────────────────────┘
+                                      │
+                                      │ mysql2 pool (limit: 10) :3306
+                                      ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│                            Data Tier                                   │
+│                                                                        │
+│  • Local Dev:   Docker container [jansamadhan-db] (MySQL 8.0)         │
+│  • Production:  AWS RDS MySQL 8.0 (Managed, Private Subnet in VPC)     │
+│                 11 tables · 7 indexes · UUID keys on core tables       │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Container Topology
 
+#### Local Development (`docker-compose.yml`)
 ```
 Docker Network: jansamadhan-net (bridge)
 
-  [db]             [server]             [client]
-  mysql:8.0   ←──  node:20-alpine  ←──  nginx:alpine
-  :3306            :5000                :80 → host:80
-  (internal)       host:5000
+  [db]                  [server]                  [client]
+  mysql:8.0       ←───  node:20-alpine     ←───   nginx:alpine
+  :3306 (internal)      host:5000                 host:80
 ```
+- Startup order: `db` (health check: `mysqladmin ping`) → `server` → `client`.
+- Database port 3306 remains private inside `jansamadhan-net`.
 
-Startup order: `db` (health check: `mysqladmin ping`) → `server` → `client`.
+#### Production on EC2 (`docker-compose.prod.yml`)
+```
+[Internet] ──► Host Nginx (:443 SSL / :80 Redirect) ──► Host Port :80
+                                                              │
+                    Docker Network: jansamadhan-net           ▼
+                  ┌──────────────────────────────────────────────┐
+                  │ [client]                   [server]          │
+                  │ nginx:alpine         ───►  node:20-alpine    │
+                  │ (:80)                      (:5000)           │
+                  └───────────────────────────────┬──────────────┘
+                                                  │ Port :3306
+                                                  ▼
+                                      AWS RDS (MySQL 8.0)
+                                      (VPC Private Subnet)
+```
+- Database is decoupled from EC2 compute and runs on managed AWS RDS MySQL.
+- Host Nginx terminates HTTPS/TLS on port 443 with Let's Encrypt before passing traffic to the client container on port 80.
 
 ---
 
